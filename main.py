@@ -20,6 +20,40 @@ PARAGRAPHS = (
 
 ENTRY_TEXT = "\n\n".join(PARAGRAPHS)
 LIMIT = 1000
+EXPECTED_PARAGRAPHS = 5  # title + four story paragraphs
+EXPECTED_CHARS = 977
+
+
+def validate(text: str) -> None:
+    """Guard the bounty contract before any bytes hit disk.
+
+    The bounty caps the entry at 1000 characters and the story is
+    authored in plain ASCII, so a stray smart quote or an accidental
+    paragraph merge must fail loudly instead of silently changing
+    the judged text. Length is checked in characters and, because
+    the text is ASCII, bytes must match characters exactly.
+    """
+    if len(PARAGRAPHS) != EXPECTED_PARAGRAPHS:
+        raise ValueError(
+            f"expected {EXPECTED_PARAGRAPHS} paragraphs, got {len(PARAGRAPHS)}"
+        )
+    if any(not p.strip() for p in PARAGRAPHS):
+        raise ValueError("paragraph must not be empty or whitespace-only")
+    if text != "\n\n".join(PARAGRAPHS):
+        raise ValueError("entry text does not match the paragraph join")
+    if not text.isascii():
+        raise ValueError("entry text must be plain ASCII")
+    size = len(text)
+    if size < 1 or size > LIMIT:
+        raise ValueError(f"entry text length {size} outside 1..{LIMIT}")
+    if size != EXPECTED_CHARS:
+        raise ValueError(f"entry text length {size} != {EXPECTED_CHARS}")
+    if len(text.encode("ascii")) != size:
+        raise ValueError("ASCII byte length must equal character length")
+    if text.startswith("\n") or text.endswith("\n"):
+        raise ValueError("entry text must not have leading/trailing newlines")
+    if "\r" in text:
+        raise ValueError("entry text must use LF line endings only")
 
 
 def destination() -> Path:
@@ -28,12 +62,13 @@ def destination() -> Path:
 
 
 def run() -> None:
-    size = len(ENTRY_TEXT)
-    if size < 1 or size > LIMIT:
-        raise ValueError(f"entry text length {size} outside 1..{LIMIT}")
+    validate(ENTRY_TEXT)
     target = destination()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(ENTRY_TEXT, encoding="utf-8", newline="\n")
+    target.write_text(ENTRY_TEXT, encoding="ascii", newline="\n")
+    written = target.read_bytes()
+    if written != ENTRY_TEXT.encode("ascii"):
+        raise ValueError("written bytes differ from validated entry text")
 
 
 if __name__ == "__main__":
