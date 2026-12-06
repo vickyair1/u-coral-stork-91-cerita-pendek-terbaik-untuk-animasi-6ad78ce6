@@ -1,75 +1,115 @@
 #!/usr/bin/env python3
-"""Entry program for the AI-animation short-story bounty.
+"""Bounty entry: emit one fixed short story as entry.txt.
 
-Running this file emits the story text to entry.txt inside the
-directory named by MAKEFUN_OUTPUT_DIR (default /output). The text
-is fixed in the PARAGRAPHS tuple below, so every run produces
-byte-identical output with no inputs, network, or randomness.
+The story below is the whole entry. It is stored as a list of text
+blocks (a title block followed by five story blocks) and assembled
+with blank lines between blocks. Nothing is read from disk, the
+network, or the clock, so repeated runs emit identical bytes.
+
+Output goes to entry.txt inside MAKEFUN_OUTPUT_DIR when that
+variable is set, otherwise inside /output.
 """
 
+import hashlib
 import os
-from pathlib import Path
+import sys
 
-PARAGRAPHS = (
-    "Tiga Batu Keling",
-    "Tiap pagi Mbah Kromo menggiring Keling menyeberang sungai. Kerbau tua itu selalu menginjak tiga batu yang sama: datar, miring, berlumut. Mbah Kromo menghitung: satu, dua, tiga.",
-    "Hujan semalam menaikkan sungai. Air cokelat menelan batu berlumut. Keling berhenti, menolak melangkah. Di seberang, cucunya Jaka berdiri di batu datar, air sampai lutut dan terus naik. Ia menyeberang sendiri pertama kali, dan terjebak di tengah.",
-    "Mbah Kromo masuk sampai pinggang, menarik tali hidungnya. Keling melangkah: batu datar tenggelam, tempat batu miring kosong. Keling berenang melawan arus, Mbah Kromo berpegangan di tanduknya. Jaka naik ke punggungnya, memeluk lehernya. Keling berbalik, berenang pulang.",
-    "Mbah Kromo melepaskan tali hidung Keling sesudah empat puluh tahun. Sore itu Jaka menggiring Keling menyeberang, menghitung: satu, dua, tiga. Mbah Kromo menunggu di seberang, memegang tas Jaka. Di air jernih sore itu tampak batu keempat, di samping batu berlumut.",
+BLOCKS = [
+    "Burung yang Miring",
+    "Di beranda rumah panggung, Mbok Ratmi membatik dengan canting. "
+    "Lilinnya menolak indigo: yang tertutup tetap putih, sisanya "
+    "tenggelam. Kain untuk pernikahan Ayu, besok pukul tujuh. "
+    "Sekali celup sebelum fajar.",
+    "Motifnya sungai kampung, dua burung di dahan. Burung pertama "
+    "tegak; burung kedua kosong, seperti kainnya empat puluh tahun "
+    "ini. Tangannya gemetar, garisnya retak. "
+    "\"Retak semua, Nek,\" kata Ayu.",
+    "Mbok Ratmi meletakkan canting di telapak Ayu. "
+    "\"Burung kedua gambar sendiri.\" Tangan Ayu gemetar juga. "
+    "Burungnya miring, paruhnya kepanjangan. "
+    "Ia tidak menghentikannya.",
+    "Fajar tiba; kain turun ke bak indigo. Biru merayap naik, "
+    "menelan putih. Saat diangkat, retakan jadi urat sungai "
+    "bercabang. Di dahannya dua burung: satu tegak, satu miring.",
+    "Ia menyentuh burung miring itu. \"Kakekmu menggambar burung "
+    "kedua. Tangannya gemetar, sungainya bercabang.\" "
+    "Ia menutupkan jari Ayu pada cantingnya. Di jemuran, kain "
+    "berkibar: dua burung, satu tegak, satu miring.",
+]
+
+CHAR_LIMIT = 1000
+EXPECTED_BLOCKS = 6
+EXPECTED_SHA256 = (
+    "589ec8eb35c3ea537c15250e676269126c89a1b6e444adb14a7d26bc81a9fef5"
 )
 
-ENTRY_TEXT = "\n\n".join(PARAGRAPHS)
-LIMIT = 1000
-EXPECTED_PARAGRAPHS = 5  # title + four story paragraphs
-EXPECTED_CHARS = 977
 
+def assemble() -> str:
+    """Join the blocks into the entry text.
 
-def validate(text: str) -> None:
-    """Guard the bounty contract before any bytes hit disk.
-
-    The bounty caps the entry at 1000 characters and the story is
-    authored in plain ASCII, so a stray smart quote or an accidental
-    paragraph merge must fail loudly instead of silently changing
-    the judged text. Length is checked in characters and, because
-    the text is ASCII, bytes must match characters exactly.
+    The bounty counts every character of the emitted file, title
+    and blank lines included, so assembly is a plain join with no
+    trailing newline added at the end.
     """
-    if len(PARAGRAPHS) != EXPECTED_PARAGRAPHS:
+    return "\n\n".join(BLOCKS)
+
+
+def self_check(text: str) -> bytes:
+    """Return the UTF-8 bytes of the entry after contract checks.
+
+    The story is authored in plain ASCII, which makes character
+    count and byte count identical under any counting method the
+    scorer might use. The pinned digest catches any accidental
+    edit to the blocks above before bytes reach disk.
+    """
+    if len(BLOCKS) != EXPECTED_BLOCKS:
         raise ValueError(
-            f"expected {EXPECTED_PARAGRAPHS} paragraphs, got {len(PARAGRAPHS)}"
+            f"block count {len(BLOCKS)} != {EXPECTED_BLOCKS}"
         )
-    if any(not p.strip() for p in PARAGRAPHS):
-        raise ValueError("paragraph must not be empty or whitespace-only")
-    if text != "\n\n".join(PARAGRAPHS):
-        raise ValueError("entry text does not match the paragraph join")
+    for block in BLOCKS:
+        if not block.strip():
+            raise ValueError("empty or whitespace-only block")
+        if "\n" in block or "\r" in block:
+            raise ValueError("block carries its own line break")
+    if text != "\n\n".join(BLOCKS):
+        raise ValueError("assembled text differs from block join")
     if not text.isascii():
-        raise ValueError("entry text must be plain ASCII")
-    size = len(text)
-    if size < 1 or size > LIMIT:
-        raise ValueError(f"entry text length {size} outside 1..{LIMIT}")
-    if size != EXPECTED_CHARS:
-        raise ValueError(f"entry text length {size} != {EXPECTED_CHARS}")
-    if len(text.encode("ascii")) != size:
-        raise ValueError("ASCII byte length must equal character length")
-    if text.startswith("\n") or text.endswith("\n"):
-        raise ValueError("entry text must not have leading/trailing newlines")
-    if "\r" in text:
-        raise ValueError("entry text must use LF line endings only")
+        raise ValueError("entry text is not plain ASCII")
+    if not 1 <= len(text) <= CHAR_LIMIT:
+        raise ValueError(
+            f"entry length {len(text)} outside 1..{CHAR_LIMIT}"
+        )
+    data = text.encode("ascii")
+    if len(data) != len(text):
+        raise ValueError("byte count differs from character count")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != EXPECTED_SHA256:
+        raise ValueError(f"digest {digest} != pinned {EXPECTED_SHA256}")
+    return data
 
 
-def destination() -> Path:
-    folder = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    return folder / "entry.txt"
+def output_path() -> str:
+    folder = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    return os.path.join(folder, "entry.txt")
 
 
-def run() -> None:
-    validate(ENTRY_TEXT)
-    target = destination()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(ENTRY_TEXT, encoding="ascii", newline="\n")
-    written = target.read_bytes()
-    if written != ENTRY_TEXT.encode("ascii"):
-        raise ValueError("written bytes differ from validated entry text")
+def main() -> int:
+    data = self_check(assemble())
+    path = output_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    finally:
+        os.close(fd)
+    with open(path, "rb") as handle:
+        if handle.read() != data:
+            raise ValueError("file on disk differs from checked bytes")
+    return 0
 
 
 if __name__ == "__main__":
-    run()
+    sys.exit(main())
