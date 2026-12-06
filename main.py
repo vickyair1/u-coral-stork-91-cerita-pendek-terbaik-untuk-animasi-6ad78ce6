@@ -90,21 +90,37 @@ def self_check(text: str) -> bytes:
 
 def output_path() -> str:
     folder = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    if not os.path.isabs(folder):
+        folder = os.path.abspath(folder)
     return os.path.join(folder, "entry.txt")
+
+
+def write_atomic(path: str, data: bytes) -> None:
+    """Write data to path via a same-directory temp file + rename.
+
+    The rename is atomic on POSIX, so a scorer reading entry.txt
+    mid-run never sees a partial file; the temp name carries the
+    pid so concurrent runs cannot collide.
+    """
+    folder = os.path.dirname(path)
+    tmp = os.path.join(folder, f".entry-{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
 
 
 def main() -> int:
     data = self_check(assemble())
     path = output_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    try:
-        view = memoryview(data)
-        while view:
-            written = os.write(fd, view)
-            view = view[written:]
-    finally:
-        os.close(fd)
+    write_atomic(path, data)
     with open(path, "rb") as handle:
         if handle.read() != data:
             raise ValueError("file on disk differs from checked bytes")
